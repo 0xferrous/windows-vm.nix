@@ -126,8 +126,14 @@ windows-vm remoteapp-setup
 
 This copies `windows-vm-remoteapp-setup.bat` into `sharedDir`. Inside Windows,
 run that file from `Z:\windows-vm-remoteapp-setup.bat` (or
-`\\host.lan\Data\...`) once as administrator; it self-elevates and enables
-RemoteApp.
+`\\host.lan\Data\...`) once as administrator; it self-elevates, enables
+RemoteApp, and disables automatic console logon (`AutoAdminLogon=0`). Log off or
+reboot Windows afterward so no unlocked console session is active.
+
+Windows 11 client rejects RemoteApp logons while the same user has an active,
+unlocked console session. For that reason `autoLogin` defaults to `false`; if
+you enable `autoLogin = true`, `windows-vm app` may fail until you log off the
+console session. Full RDP (`windows-vm launch`) works either way.
 
 By default `app` leaves the VM running after the application window closes so
 you can open several apps; use `windows-vm stop` when done, or pass `--stop` to
@@ -178,6 +184,7 @@ All options are under `services.windows-vm`.
 | `rdpPort` | `3389` | Localhost port for RDP. |
 | `timeZone` | `null` | VM timezone; defaults to `time.timeZone`. |
 | `autoStart` | `false` | Start the VM at boot (like other NixOS services). |
+| `autoLogin` | `false` | Automatically log the Windows user in at boot. Keep false for RemoteApp. |
 | `extraEnvironment` | `{}` | Extra dockur/windows environment variables (non-secret values only). |
 | `extraArguments` | `[]` | Extra QEMU arguments appended to `ARGUMENTS` (e.g. USB passthrough). |
 | `rdpScale` | `null` | FreeRDP scale factor (`"100"`, `"140"`, or `"180"`). |

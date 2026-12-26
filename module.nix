@@ -155,6 +155,7 @@ let
     DISK_SIZE = cfg.diskSize;
     USERNAME = cfg.username;
     PROTECT = "Y";
+    AUTOLOGIN = if cfg.autoLogin then "Y" else "N";
     TZ =
       if cfg.timeZone != null then
         cfg.timeZone
@@ -281,6 +282,16 @@ in
         Start the VM automatically at boot. By default it starts on demand from
         {command}`windows-vm launch` or {command}`windows-vm start`, matching
         Omarchy's behavior.
+      '';
+    };
+
+    autoLogin = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Log the Windows user in automatically at boot. This defaults to false:
+        an active unlocked console session makes Windows 11 reject RemoteApp
+        logons. Full RDP sessions work either way.
       '';
     };
 
@@ -478,11 +489,18 @@ in
   };
 
   config = mkIf cfg.enable {
-    warnings = optional (cfg.passwordFile == null) ''
-      services.windows-vm.passwordFile is not set; the Windows account
-      "${cfg.username}" will use dockur/windows' default password "admin".
-      Set passwordFile to a runtime secret for anything but a throwaway VM.
-    '';
+    warnings =
+      optional (cfg.passwordFile == null) ''
+        services.windows-vm.passwordFile is not set; the Windows account
+        "${cfg.username}" will use dockur/windows' default password "admin".
+        Set passwordFile to a runtime secret for anything but a throwaway VM.
+      ''
+      ++ optional (cfg.remoteApp.enable && cfg.autoLogin) ''
+        services.windows-vm.autoLogin is enabled together with RemoteApp;
+        Windows 11 may reject RemoteApp logons while the console session is
+        logged in automatically. Set autoLogin = false for reliable
+        `windows-vm app` sessions.
+      '';
 
     assertions = [
       {
