@@ -5,10 +5,15 @@ Usage: windows-vm <command> [options]
 Commands:
   launch [-k|--keep-alive]  Start the VM if needed, connect over RDP, and stop it
                             when RDP closes (unless --keep-alive is given)
+  app [options] <program> [args...]
+                            Launch one Windows application as a native window
+                            using RemoteApp (RAIL); options: --name NAME,
+                            --wm-class CLASS, --stop (stop VM when it closes)
   start                     Start the VM without waiting or connecting
   stop                      Stop the VM
   status                    Show the VM state and connection details
   console                   Open the web console in a browser, or print its URL
+  remoteapp-setup           Copy the RemoteApp enable script to the shared folder
   key                       Print the Windows product key stored in firmware
   help                      Show this help
 
@@ -159,6 +164,17 @@ wait_ready() {
   done
 }
 
+ensure_vm_ready() {
+  load_credentials
+
+  if ! service_active; then
+    echo "Starting Windows VM (authorization may be requested)..."
+    admin_systemctl start "$SERVICE" || die "failed to start the Windows VM"
+  fi
+
+  wait_ready
+}
+
 launch_vm() {
   local keep_alive=false
   while (($#)); do
@@ -173,14 +189,7 @@ launch_vm() {
     shift
   done
 
-  load_credentials
-
-  if ! service_active; then
-    echo "Starting Windows VM (authorization may be requested)..."
-    admin_systemctl start "$SERVICE" || die "failed to start the Windows VM"
-  fi
-
-  wait_ready || return 1
+  ensure_vm_ready || return 1
 
   echo "Connecting to Windows over RDP..."
   if [[ $keep_alive == true ]]; then
@@ -228,6 +237,176 @@ launch_vm() {
   return "$rdp_status"
 }
 
+app_vm() {
+  local app_name=""
+  local wm_class=""
+  local stop_after=false
+
+  while (($#)); do
+    case "$1" in
+      -h | --help)
+        usage
+        return 0
+        ;;
+      --stop | --stop-on-exit)
+        stop_after=true
+        shift
+        ;;
+      --name)
+        (($# >= 2)) || die "--name requires a value"
+        app_name=$2
+        shift 2
+        ;;
+      --name=*)
+        app_name=${1#*=}
+        shift
+        ;;
+      --wm-class)
+        (($# >= 2)) || die "--wm-class requires a value"
+        wm_class=$2
+        shift 2
+        ;;
+      --wm-class=*)
+        wm_class=${1#*=}
+        shift
+        ;;
+      --)
+        shift
+        break
+        ;;
+      -*) die "unknown app option: $1" ;;
+      *) break ;;
+    esac
+  done
+
+  (($#)) || die "usage: windows-vm app [options] <program> [args...]"
+
+  local program=$1
+  shift
+  local -a program_args=("$@")
+
+  local app_program=$program
+  if [[ $app_program != *\\* && $app_program != */* && $app_program != \|\|* ]]; then
+    app_program="||$app_program"
+  fi
+
+  if [[ -z $app_name ]]; then
+    app_name=${program##*\\}
+    app_name=${app_name##*/}
+    app_name=${app_name#\|\|}
+    app_name=${app_name%.[eE][xX][eE]}
+    [[ -n $app_name ]] || app_name="Windows App"
+  fi
+  app_name=${app_name//,/ }
+  app_name=${app_name//\"/}
+  app_name=${app_name//\'/}
+
+  if [[ $app_program == *,* || $app_program == *\"* || $app_program == *\'* ]]; then
+    die "Windows application programs containing commas or quotes are not supported by FreeRDP /app: $app_program"
+  fi
+
+  if [[ -z $wm_class ]]; then
+    wm_class="windows-vm-${app_name,,}"
+    wm_class=${wm_class//[^a-z0-9_.-]/-}
+  fi
+
+  local app_spec="program:${app_program},name:${app_name}"
+  if (( ${#program_args[@]} > 0 )); then
+    local cmdline=""
+    local part
+    for part in "${program_args[@]}"; do
+      if [[ $part == *,* || $part == *\"* || $part == *\'* ]]; then
+        die "Windows application arguments containing commas or quotes are not supported by FreeRDP /app: $part"
+      fi
+      cmdline+="${cmdline:+ }${part}"
+    done
+    app_spec+=",cmd:${cmdline}"
+  fi
+
+  ensure_vm_ready || return 1
+
+  local -a client_args=(
+    "/u:${WIN_USER}"
+    "/p:${WIN_PASS}"
+    "/v:127.0.0.1:${RDP_PORT}"
+    "/cert:ignore"
+    "/clipboard"
+    "/sound"
+    "/microphone"
+    "/wm-class:${wm_class}"
+    "/app:${app_spec}"
+  )
+  if [[ -n $RDP_SCALE ]]; then
+    client_args+=("/scale-desktop:${RDP_SCALE}" "/scale-device:${RDP_SCALE}")
+  fi
+  client_args+=("${REMOTEAPP_EXTRA_ARGS[@]}")
+
+  local sdl_client=""
+  if command -v sdl-freerdp >/dev/null 2>&1; then
+    sdl_client="sdl-freerdp"
+  elif command -v sdl-freerdp3 >/dev/null 2>&1; then
+    sdl_client="sdl-freerdp3"
+  fi
+
+  local client
+  case "$REMOTEAPP_CLIENT" in
+    auto)
+      if [[ ${XDG_SESSION_TYPE:-} == wayland || -n ${WAYLAND_DISPLAY:-} ]] && [[ -n $sdl_client ]]; then
+        client="$sdl_client"
+      else
+        client="xfreerdp"
+      fi
+      ;;
+    sdl)
+      [[ -n $sdl_client ]] || die "sdl-freerdp not found in PATH"
+      client="$sdl_client"
+      ;;
+    x11) client="xfreerdp" ;;
+    *) die "invalid RemoteApp client: $REMOTEAPP_CLIENT" ;;
+  esac
+
+  export KRB5_CONFIG="$KRB5_CONF"
+  if [[ $client == sdl-freerdp* && -n ${WAYLAND_DISPLAY:-} ]]; then
+    export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
+  fi
+
+  echo "Launching Windows application: ${app_name}"
+  local app_status=0
+  printf '%s\n' "${client_args[@]}" | "$client" /args-from:stdin || app_status=$?
+
+  if ((app_status != 0)); then
+    printf 'windows-vm: %s exited with status %s.\n' "$client" "$app_status" >&2
+    printf 'If RemoteApp is not enabled in Windows, run: windows-vm remoteapp-setup\n' >&2
+  fi
+
+  if [[ $stop_after == true ]]; then
+    echo "Application closed. Stopping Windows VM..."
+    if admin_systemctl stop "$SERVICE"; then
+      echo "Windows VM stopped."
+    else
+      printf 'windows-vm: could not stop the VM; stop it with: windows-vm stop\n' >&2
+      return 1
+    fi
+  fi
+
+  return "$app_status"
+}
+
+remoteapp_setup() {
+  local target="${SHARED_DIR%/}/windows-vm-remoteapp-setup.bat"
+
+  if install -m 0644 "$REMOTEAPP_SETUP_BAT" "$target"; then
+    echo "Copied RemoteApp setup script to: $target"
+    echo "Inside Windows, run it once as administrator, for example from Z:\\windows-vm-remoteapp-setup.bat."
+    echo "After that, launch apps with: windows-vm app <program> [args...]"
+  else
+    echo "Could not copy the setup script to: $target" >&2
+    echo "The script is available at: $REMOTEAPP_SETUP_BAT" >&2
+    echo "Copy it into Windows and run it there as administrator." >&2
+    return 1
+  fi
+}
+
 print_oem_key() {
   local msdm=${WINDOWS_VM_MSDM_FILE:-/sys/firmware/acpi/tables/MSDM}
   local pattern='[A-Z0-9]{5}(-[A-Z0-9]{5}){4}'
@@ -255,6 +434,13 @@ case "${1:-help}" in
   launch)
     shift
     launch_vm "$@"
+    ;;
+  app | remoteapp)
+    shift
+    app_vm "$@"
+    ;;
+  remoteapp-setup)
+    remoteapp_setup
     ;;
   start)
     start_vm

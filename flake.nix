@@ -18,7 +18,8 @@
       moduleCheck =
         pkgs:
         let
-          eval = nixpkgs.lib.nixosSystem {
+          lib = nixpkgs.lib;
+          eval = lib.nixosSystem {
             system = pkgs.stdenv.hostPlatform.system;
             modules = [
               self.nixosModules.default
@@ -26,14 +27,27 @@
                 services.windows-vm = {
                   enable = true;
                   passwordFile = "/run/secrets/windows-vm-password";
+                  remoteApp.apps.notepad = {
+                    name = "Notepad";
+                    program = "C:\\Windows\\System32\\notepad.exe";
+                  };
                 };
-                system.stateVersion = nixpkgs.lib.trivial.release;
+                system.stateVersion = lib.trivial.release;
               }
             ];
           };
-        in
-        pkgs.writeText "windows-vm-module-eval.json" (
-          builtins.toJSON {
+          oemVolume = builtins.head (
+            lib.filter (
+              v: lib.hasSuffix ":/oem:ro" v
+            ) eval.config.virtualisation.oci-containers.containers.windows-vm.volumes
+          );
+          oemDir = lib.removeSuffix ":/oem:ro" oemVolume;
+          notepadDesktop = builtins.head (
+            builtins.filter (
+              p: (p.name or "") == "windows-vm-app-notepad-desktop"
+            ) eval.config.environment.systemPackages
+          );
+          configJson = builtins.toJSON {
             container = {
               inherit (eval.config.virtualisation.oci-containers.containers.windows-vm)
                 image
@@ -62,8 +76,16 @@
             };
             dockerEnable = eval.config.virtualisation.docker.enable;
             backend = eval.config.virtualisation.oci-containers.backend;
-          }
-        );
+          };
+        in
+        pkgs.runCommand "windows-vm-module-eval" { } ''
+          printf '%s\n' ${lib.escapeShellArg configJson} > $out
+          test -f ${oemDir}/install.bat
+          grep -q 'TSAppAllowList' ${oemDir}/install.bat
+          grep -q 'fAllowUnlistedRemotePrograms' ${oemDir}/install.bat
+          test -f ${notepadDesktop}/share/applications/windows-vm-notepad.desktop
+          grep -q '^StartupWMClass=windows-vm-notepad$' ${notepadDesktop}/share/applications/windows-vm-notepad.desktop
+        '';
     in
     {
       nixosModules.default = ./module.nix;

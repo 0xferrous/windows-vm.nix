@@ -15,6 +15,9 @@ module.
   Windows as `Shared` / `Z:`
 - VM starts on demand and stops when the RDP session closes (unless
   `--keep-alive` is given)
+- Seamless Windows applications via RDP RemoteApp (RAIL): individual Windows
+  windows appear natively on Linux, with native Wayland windows through
+  FreeRDP's SDL client and X11 fallback
 - Password is read from a runtime secret file, not copied into the Nix store
 - Optional polkit rule to let selected users start/stop the VM without
   authentication
@@ -62,8 +65,9 @@ Add the flake as an input and import the module:
 ```
 
 `passwordFile` must contain the Windows password as a single line and be
-readable at runtime by root and by users who run `windows-vm launch` (for
-example an agenix/sops-nix secret owned by that user). It is copied into
+readable at runtime by root and by users who run `windows-vm launch` or
+`windows-vm app` (for example an agenix/sops-nix secret owned by that user).
+It is copied into
 `/run/windows-vm/password.env` at VM start with mode `0600`. If `passwordFile`
 is left unset, dockur/windows' default password `admin` is used (with a NixOS
 evaluation warning) — only suitable for a throwaway VM.
@@ -95,6 +99,64 @@ windows-vm key             # OEM key from firmware (if the machine shipped with 
 A desktop entry named **Windows** is installed by default and runs
 `windows-vm launch`.
 
+### Seamless Windows applications (RemoteApp)
+
+Instead of forwarding the entire Windows desktop, `windows-vm app` opens a
+single Windows application as a Linux-managed window using RDP RemoteApp
+(RAIL). On Wayland it uses FreeRDP's SDL client with native Wayland support
+(`SDL_VIDEODRIVER=wayland`); on X11 it uses `xfreerdp`. The windows are ordinary
+compositor windows: they can be tiled, resized, focused and switched like any
+other Linux window.
+
+```bash
+windows-vm app C:\Windows\System32\notepad.exe
+windows-vm app --name "File Explorer" C:\Windows\explorer.exe
+windows-vm app notepad   # bare names are passed as ||notepad
+windows-vm app --stop C:\Windows\System32\notepad.exe  # stop VM when it closes
+```
+
+`remoteApp.enable` (default `true`) adds an OEM `install.bat` to the dockur
+container, so fresh Windows installations automatically allow RemoteApp
+sessions. It only affects a fresh install. If Windows is already installed,
+run once:
+
+```bash
+windows-vm remoteapp-setup
+```
+
+This copies `windows-vm-remoteapp-setup.bat` into `sharedDir`. Inside Windows,
+run that file from `Z:\windows-vm-remoteapp-setup.bat` (or
+`\\host.lan\Data\...`) once as administrator; it self-elevates and enables
+RemoteApp.
+
+By default `app` leaves the VM running after the application window closes so
+you can open several apps; use `windows-vm stop` when done, or pass `--stop` to
+stop the VM when that app exits.
+
+Apps can be declared declaratively and will get desktop entries:
+
+```nix
+services.windows-vm.remoteApp.apps = {
+  notepad = {
+    name = "Notepad";
+    program = "C:\\Windows\\System32\\notepad.exe";
+    icon = "accessories-text-editor";
+    categories = [ "Utility" "Windows" ];
+  };
+  explorer = {
+    name = "File Explorer";
+    program = "C:\\Windows\\explorer.exe";
+  };
+};
+```
+
+Each entry launches `windows-vm app` with a dedicated window class
+(`windows-vm-<id>` by default). Use `remoteApp.client = "sdl"` or `"x11"` to
+force a client, and `remoteApp.extraArgs` for per-app FreeRDP flags.
+
+Note: FreeRDP's `/app` parser rejects commas and quotes in program paths and
+arguments; the CLI reports an error for those inputs.
+
 ## Options
 
 All options are under `services.windows-vm`.
@@ -121,6 +183,10 @@ All options are under `services.windows-vm`.
 | `rdpScale` | `null` | FreeRDP scale factor (`"100"`, `"140"`, or `"180"`). |
 | `rdpExtraArgs` | `[]` | Extra arguments passed to `xfreerdp`. |
 | `desktopEntry` | `true` | Install the **Windows** desktop entry. |
+| `remoteApp.enable` | `true` | Enable RemoteApp in fresh installs via dockur's `/oem/install.bat`. |
+| `remoteApp.client` | `"auto"` | RemoteApp client: `"auto"` (SDL Wayland / xfreerdp X11), `"sdl"`, or `"x11"`. |
+| `remoteApp.extraArgs` | `[]` | Extra FreeRDP arguments for `windows-vm app` sessions. |
+| `remoteApp.apps` | `{}` | Declarative Windows apps to expose as desktop entries. |
 | `allowedUsers` | `[]` | Users allowed by polkit to start/stop the VM unit without authentication. |
 | `package` | built package | Override the `windows-vm` CLI package. |
 
@@ -165,6 +231,13 @@ This installs a polkit rule allowing those users to manage only
 - The container's `/storage` and `/shared` are bind-mounted from `storageDir`
   and `sharedDir`; the compose-like configuration is fixed by Nix, so users
   cannot edit it to mount arbitrary paths.
+- When `remoteApp.enable` is set, a generated OEM directory is mounted at
+  `/oem` with an `install.bat` that disables the Windows RemoteApp allowlist
+  during unattended installation. `windows-vm app` uses FreeRDP's `/app:`
+  RemoteApp (RAIL) support with `sdl-freerdp` on Wayland or `xfreerdp` on X11;
+  `remoteApp.apps` generates desktop entries and per-app launchers.
+- For an existing Windows installation, `windows-vm remoteapp-setup` copies a
+  self-elevating batch script to `sharedDir` to apply the same registry keys.
 - A `windows-vm-credentials` oneshot writes `/run/windows-vm/password.env`
   from `passwordFile` immediately before the container starts.
 - A `windows-vm-ready` oneshot follows the service journal and creates
@@ -190,6 +263,8 @@ This installs a polkit rule allowing those users to manage only
   by the NixOS module's root-owned, immutable store-generated container
   definition; `storageDir`/`sharedDir` paths come from the trusted system
   configuration.
+- Adds RemoteApp (RAIL) support for launching individual Windows applications
+  as native Linux windows, which Omarchy's VM helper does not provide.
 
 ## Development
 

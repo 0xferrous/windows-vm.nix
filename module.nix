@@ -37,10 +37,55 @@ let
       rdpExtraArgs
       desktopEntry
       ;
+    remoteAppClient = cfg.remoteApp.client;
+    remoteAppExtraArgs = cfg.remoteApp.extraArgs;
     serviceName = unitName;
     passwordFile = if cfg.passwordFile == null then null else toString cfg.passwordFile;
     readyFile = readyFile;
   };
+
+  remoteAppOemInstallBat = pkgs.writeText "windows-vm-remoteapp-install.bat" (
+    lib.replaceStrings [ "\n" ] [ "\r\n" ] ''
+      @echo off
+      reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Terminal Server\TSAppAllowList" /v fDisabledAllowList /t REG_DWORD /d 1 /f
+      reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v fAllowUnlistedRemotePrograms /t REG_DWORD /d 1 /f
+    ''
+  );
+
+  remoteAppOemDir = pkgs.runCommand "windows-vm-oem" { } ''
+    install -d "$out"
+    install -m 0644 ${remoteAppOemInstallBat} "$out/install.bat"
+  '';
+
+  mkRemoteApp =
+    id: app:
+    let
+      wmClass = if app.wmClass != null then app.wmClass else "windows-vm-${id}";
+      launcher = pkgs.writeShellApplication {
+        name = "windows-vm-app-${id}";
+        text = ''
+          exec ${cfg.package}/bin/windows-vm app --name ${lib.escapeShellArg app.name} --wm-class ${lib.escapeShellArg wmClass} ${lib.escapeShellArg app.program} ${lib.escapeShellArgs app.args}
+        '';
+      };
+      desktopFile = pkgs.writeText "windows-vm-${id}.desktop" ''
+        [Desktop Entry]
+        Type=Application
+        Version=1.0
+        Name=${app.name}
+        Exec=${launcher}/bin/windows-vm-app-${id}
+        Icon=${if app.icon == null then "windows-vm" else app.icon}
+        Terminal=${if app.terminal then "true" else "false"}
+        Categories=${
+          concatStringsSep ";" (if app.categories == [ ] then [ "Utility" ] else app.categories)
+        };
+        StartupWMClass=${wmClass}
+        StartupNotify=true
+      '';
+    in
+    pkgs.runCommand "windows-vm-app-${id}-desktop" { } ''
+      install -d "$out/share/applications"
+      install -m 0644 ${desktopFile} "$out/share/applications/windows-vm-${id}.desktop"
+    '';
 
   credentialsScript = pkgs.writeShellApplication {
     name = "windows-vm-credentials";
@@ -292,6 +337,123 @@ in
       description = "Install a desktop entry named Windows that runs `windows-vm launch`.";
     };
 
+    remoteApp = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Configure Windows to allow RemoteApp (RAIL) sessions during the
+          automatic installation and enable `windows-vm app` support.
+
+          This only affects a fresh Windows installation. For an existing VM,
+          run `windows-vm remoteapp-setup` and execute the generated script
+          inside Windows as administrator once.
+        '';
+      };
+
+      client = mkOption {
+        type = types.enum [
+          "auto"
+          "sdl"
+          "x11"
+        ];
+        default = "auto";
+        description = ''
+          FreeRDP client used by `windows-vm app`. `auto` uses `sdl-freerdp`
+          with native Wayland windows in a Wayland session and `xfreerdp`
+          otherwise. `sdl` forces the SDL client; `x11` forces `xfreerdp`.
+        '';
+      };
+
+      extraArgs = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [
+          "/mouse:relative:on"
+          "/mouse:grab:on"
+        ];
+        description = "Extra FreeRDP arguments passed to RemoteApp sessions.";
+      };
+
+      apps = mkOption {
+        type = types.attrsOf (
+          types.submodule (
+            { name, ... }:
+            {
+              options = {
+                name = mkOption {
+                  type = types.str;
+                  default = name;
+                  description = "Display name for the desktop entry and RemoteApp window.";
+                };
+
+                program = mkOption {
+                  type = types.str;
+                  example = "C:\\Windows\\System32\\notepad.exe";
+                  description = ''
+                    Windows executable path, or a bare command name (which is
+                    passed to the Windows shell as `||<name>`).
+                  '';
+                };
+
+                args = mkOption {
+                  type = types.listOf types.str;
+                  default = [ ];
+                  example = [
+                    "C:\\Users\\docker\\Documents\\example.txt"
+                  ];
+                  description = "Arguments passed to the Windows application.";
+                };
+
+                wmClass = mkOption {
+                  type = types.nullOr types.str;
+                  default = null;
+                  description = "Window WM_CLASS/StartupWMClass; defaults to `windows-vm-<id>`.";
+                };
+
+                icon = mkOption {
+                  type = types.nullOr types.str;
+                  default = null;
+                  description = "Desktop icon name or path; defaults to `windows-vm`.";
+                };
+
+                categories = mkOption {
+                  type = types.listOf types.str;
+                  default = [ "Utility" ];
+                  description = "Desktop entry categories.";
+                };
+
+                terminal = mkOption {
+                  type = types.bool;
+                  default = false;
+                  description = "Whether the desktop entry should run in a terminal.";
+                };
+              };
+            }
+          )
+        );
+        default = { };
+        example = literalExpression ''
+          {
+            notepad = {
+              name = "Notepad";
+              program = "C:\\Windows\\System32\\notepad.exe";
+              icon = "accessories-text-editor";
+            };
+            explorer = {
+              name = "File Explorer";
+              program = "C:\\Windows\\explorer.exe";
+            };
+          }
+        '';
+        description = ''
+          Windows applications to expose as desktop entries. Each entry runs
+          {command}`windows-vm app` with RemoteApp, so the application window
+          is managed natively by the Linux compositor.
+        '';
+      };
+    };
+
     allowedUsers = mkOption {
       type = types.listOf types.str;
       default = [ ];
@@ -360,7 +522,8 @@ in
       volumes = [
         "${toString cfg.storageDir}:/storage"
         "${toString cfg.sharedDir}:/shared"
-      ];
+      ]
+      ++ optional cfg.remoteApp.enable "${remoteAppOemDir}:/oem:ro";
       devices = [
         "/dev/kvm"
         "/dev/net/tun"
@@ -427,6 +590,9 @@ in
       });
     '';
 
-    environment.systemPackages = [ cfg.package ];
+    environment.systemPackages = [
+      cfg.package
+    ]
+    ++ lib.mapAttrsToList (id: app: mkRemoteApp id app) cfg.remoteApp.apps;
   };
 }

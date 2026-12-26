@@ -16,6 +16,8 @@
   rdpPort ? 3389,
   rdpScale ? null,
   rdpExtraArgs ? [ ],
+  remoteAppClient ? "auto",
+  remoteAppExtraArgs ? [ ],
   readyFile ? "/run/windows-vm/ready",
   waitTimeout ? 120,
   desktopEntry ? true,
@@ -28,6 +30,10 @@ let
       dns_lookup_kdc = false
       dns_lookup_realm = false
   '';
+
+  remoteAppSetupBat = writeText "windows-vm-remoteapp-setup.bat" (
+    lib.replaceStrings [ "\n" ] [ "\r\n" ] (builtins.readFile ./assets/remoteapp-setup.bat)
+  );
 
   configuration = ''
     readonly SERVICE=${lib.escapeShellArg serviceName}
@@ -43,8 +49,12 @@ let
     readonly READY_FILE=${lib.escapeShellArg readyFile}
     readonly WAIT_TIMEOUT=${toString waitTimeout}
     readonly KRB5_CONF=${lib.escapeShellArg (toString krb5Conf)}
+    readonly REMOTEAPP_CLIENT=${lib.escapeShellArg remoteAppClient}
+    readonly REMOTEAPP_SETUP_BAT=${lib.escapeShellArg (toString remoteAppSetupBat)}
     RDP_EXTRA_ARGS=(${lib.concatMapStringsSep " " lib.escapeShellArg rdpExtraArgs})
     readonly RDP_EXTRA_ARGS
+    REMOTEAPP_EXTRA_ARGS=(${lib.concatMapStringsSep " " lib.escapeShellArg remoteAppExtraArgs})
+    readonly REMOTEAPP_EXTRA_ARGS
   '';
 
   cli = writeShellApplication {
