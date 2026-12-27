@@ -41,7 +41,7 @@ Add the flake as an input and import the module:
 
 ```nix
 {
-  inputs.windows-vm.url = "github:you/windows-vm.nix";
+  inputs.windows-vm.url = "github:0xferrous/windows-vm.nix";
 
   outputs = { nixpkgs, windows-vm, ... }: {
     nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
@@ -165,7 +165,9 @@ arguments; the CLI reports an error for those inputs.
 
 ## Options
 
-All options are under `services.windows-vm`.
+All options are under `services.windows-vm`. They are also browsable and
+searchable at the generated options site:
+[0xferrous.github.io/windows-vm.nix](https://0xferrous.github.io/windows-vm.nix/).
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -273,10 +275,27 @@ This installs a polkit rule allowing those users to manage only
 - Adds RemoteApp (RAIL) support for launching individual Windows applications
   as native Linux windows, which Omarchy's VM helper does not provide.
 
+## Option search site
+
+The module options are published as a searchable static site on GitHub Pages
+using [nix-options-search](https://github.com/nixbld/nix-options-search). The
+site is generated from `module.nix` and filtered to the `services.windows-vm`
+namespace.
+
+- Live site: [0xferrous.github.io/windows-vm.nix](https://0xferrous.github.io/windows-vm.nix/)
+- Build: `nix build .#options-site`
+- Local preview: `nix run .#serve-options-site` then open `http://127.0.0.1:4445/`
+- Deployment: `.github/workflows/pages.yml` builds `.#options-site` on pushes to
+  `main`/`master` and deploys it via GitHub Pages.
+
+If the repository is renamed or forked, update `repoUrl` and `siteBasePath` in
+`flake.nix` so declaration links and asset paths match the new location.
+
 ## Development
 
 ```bash
 nix build .#windows-vm
+nix build .#options-site
 nix flake check
 nix fmt flake.nix module.nix package.nix
 ```

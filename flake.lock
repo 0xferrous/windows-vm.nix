@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "nix-options-search": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1780566655,
+        "narHash": "sha256-Hg0DhHLgSp7Dhe/bUJNLCsGFUfJ55ZAul32kMpTAjmU=",
+        "owner": "nixbld",
+        "repo": "nix-options-search",
+        "rev": "ad6f77e85fc41734c85bd71e3b3bb3a85190997b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nixbld",
+        "repo": "nix-options-search",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1798133650,
@@ -18,6 +34,7 @@
     },
     "root": {
       "inputs": {
+        "nix-options-search": "nix-options-search",
         "nixpkgs": "nixpkgs"
       }
     }
