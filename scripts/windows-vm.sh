@@ -220,7 +220,18 @@ launch_vm() {
   export KRB5_CONFIG="$KRB5_CONF"
 
   local rdp_status=0
-  printf '%s\n' "${rdp_args[@]}" | xfreerdp /args-from:stdin || rdp_status=$?
+  local client=xfreerdp
+  if [[ ${XDG_SESSION_TYPE:-} == wayland || -n ${WAYLAND_DISPLAY:-} ]]; then
+    if command -v sdl-freerdp >/dev/null 2>&1; then
+      client=sdl-freerdp
+    elif command -v sdl-freerdp3 >/dev/null 2>&1; then
+      client=sdl-freerdp3
+    fi
+  fi
+  if [[ $client == sdl-freerdp* && -n ${WAYLAND_DISPLAY:-} ]]; then
+    export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
+  fi
+  printf '%s\n' "${rdp_args[@]}" | "$client" /args-from:stdin || rdp_status=$?
 
   if [[ $keep_alive == false ]]; then
     echo "RDP session closed. Stopping Windows VM..."

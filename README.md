@@ -97,7 +97,8 @@ windows-vm key             # OEM key from firmware (if the machine shipped with 
 ```
 
 A desktop entry named **Windows** is installed by default and runs
-`windows-vm launch`.
+`windows-vm launch`. In a Wayland session it opens as a native Wayland window
+using FreeRDP SDL; on X11 it uses `xfreerdp`.
 
 ### Seamless Windows applications (RemoteApp)
 
@@ -254,7 +255,7 @@ This installs a polkit rule allowing those users to manage only
   mirroring Omarchy's readiness probe. The ready marker is removed when the VM
   stops.
 - `windows-vm launch` starts the unit if needed, waits for the ready marker up
-  to `waitTimeout` (120 s), then runs `xfreerdp` with the credentials passed on
+  to `waitTimeout` (120 s), then runs FreeRDP (SDL on Wayland, `xfreerdp` otherwise) with the credentials passed on
   stdin via `/args-from:stdin` so the password never appears in the process
   list. When RDP closes the VM is stopped unless `-k`/`--keep-alive` was given.
 - Like Omarchy, a minimal `krb5.conf` is used so FreeRDP 3 goes straight to NTLM
