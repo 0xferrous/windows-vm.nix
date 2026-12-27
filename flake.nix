@@ -96,6 +96,19 @@
         windows-vm = pkgs.callPackage ./package.nix { };
       });
 
+      apps = forAllSystems (pkgs: {
+        default = {
+          type = "app";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.windows-vm}/bin/windows-vm";
+          meta.description = "Start, stop, inspect and connect to the dockur/windows VM";
+        };
+        windows-vm = {
+          type = "app";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.windows-vm}/bin/windows-vm";
+          meta.description = "Start, stop, inspect and connect to the dockur/windows VM";
+        };
+      });
+
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
 
       checks = forAllSystems (pkgs: {
